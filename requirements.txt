@@ -1,0 +1,5 @@
+aiogram>=3.34,<4
+anthropic>=2.18
+SQLAlchemy[asyncio]>=2.0
+aiosqlite>=0.20
+pydantic-settings>=2.4
