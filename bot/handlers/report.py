@@ -12,14 +12,17 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import kb as kb_store
 from .. import repo
 from ..ai import AIUnavailable, Analyzer, DefectAnalysis
+from ..config import Settings
 from ..db import User
 from ..notify import notify
 from ..ui import (
     BTN_DONE_PHOTOS,
     BTN_NEW,
     BTN_SKIP,
+    NOT_MENU,
     confirm_kb,
     format_analysis,
     main_menu,
@@ -121,7 +124,7 @@ async def photos_done(message: Message, state: FSMContext):
     )
 
 
-@router.message(NewReport.photos)
+@router.message(NewReport.photos, NOT_MENU)
 async def photos_other(message: Message):
     await message.answer("Надішліть фото або натисніть «Фото готові» / «Пропустити».")
 
@@ -144,8 +147,9 @@ async def _download_images(bot: Bot, photos: list[str]) -> list[tuple[bytes, str
     return images
 
 
-@router.message(NewReport.part, F.text)
-async def got_part(message: Message, state: FSMContext, bot: Bot, analyzer: Analyzer):
+@router.message(NewReport.part, F.text, NOT_MENU)
+async def got_part(message: Message, state: FSMContext, bot: Bot, analyzer: Analyzer,
+                   session: AsyncSession, settings: Settings):
     part = "" if message.text == BTN_SKIP else short(message.text, 300)
     await state.update_data(part=part)
     data = await state.get_data()
@@ -157,7 +161,8 @@ async def got_part(message: Message, state: FSMContext, bot: Bot, analyzer: Anal
         await bot.send_chat_action(message.chat.id, ChatAction.TYPING)
         try:
             images = await _download_images(bot, photos)
-            analysis = await analyzer.analyze_defect(images, part_name=part)
+            kb = await kb_store.build_context(session) if settings.kb_in_defect else ""
+            analysis = await analyzer.analyze_defect(images, part_name=part, kb=kb)
             await wait.edit_text(format_analysis(analysis))
         except AIUnavailable as e:
             await wait.edit_text(f"⚠️ AI-аналіз недоступний: {escape(str(e))}\nПродовжуємо без нього.")
@@ -173,7 +178,7 @@ async def got_part(message: Message, state: FSMContext, bot: Bot, analyzer: Anal
     )
 
 
-@router.message(NewReport.description, F.text)
+@router.message(NewReport.description, F.text, NOT_MENU)
 async def got_description(message: Message, state: FSMContext):
     await state.update_data(description=message.text[:MAX_TEXT])
     await state.set_state(NewReport.proposal)
@@ -183,7 +188,7 @@ async def got_description(message: Message, state: FSMContext):
     )
 
 
-@router.message(NewReport.proposal, F.text)
+@router.message(NewReport.proposal, F.text, NOT_MENU)
 async def got_proposal(message: Message, state: FSMContext):
     proposal = "" if message.text == BTN_SKIP else message.text[:MAX_TEXT]
     await state.update_data(proposal=proposal)
@@ -204,9 +209,9 @@ async def got_proposal(message: Message, state: FSMContext):
     await message.answer("\n".join(preview), reply_markup=confirm_kb())
 
 
-@router.message(NewReport.part)
-@router.message(NewReport.description)
-@router.message(NewReport.proposal)
+@router.message(NewReport.part, NOT_MENU)
+@router.message(NewReport.description, NOT_MENU)
+@router.message(NewReport.proposal, NOT_MENU)
 async def need_text(message: Message):
     await message.answer("Будь ласка, надішліть текстове повідомлення.")
 
@@ -224,7 +229,8 @@ async def save(cb: CallbackQuery, state: FSMContext, session: AsyncSession, user
         ai_defect_type=a.get("defect_type", ""),
         ai_severity=a.get("severity", ""),
         ai_causes=a.get("probable_causes", []),
-        ai_recommendations=a.get("recommendations", []),
+        ai_recommendations=a.get("recommendations", [])
+        + ([f"Відповідальний / кого повідомити: {a['responsible']}"] if a.get("responsible") else []),
         description=d.get("description", ""),
         proposal=d.get("proposal", ""),
     )

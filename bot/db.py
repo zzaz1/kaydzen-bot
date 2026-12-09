@@ -136,6 +136,20 @@ class ReportEvent(Base):
     user: Mapped[User] = relationship(lazy="joined")
 
 
+class KnowledgeDoc(Base):
+    """Документ бази знань: орг. структура, посадові інструкції, процеси."""
+
+    __tablename__ = "knowledge_docs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(300))
+    text: Mapped[str] = mapped_column(Text)
+    file_id: Mapped[str | None] = mapped_column(String(300))  # оригінал у Telegram
+    uploaded_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 def make_engine(url: str) -> AsyncEngine:
     if url.startswith("sqlite") and ":///" in url:
         path = url.split(":///", 1)[1]

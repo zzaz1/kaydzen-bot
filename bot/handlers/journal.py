@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .. import repo
 from ..db import STATUS_TITLES, Status, User
 from ..notify import notify
-from ..ui import BTN_JOURNAL, BTN_MINE, BTN_SKIP, format_report, journal_kb, main_menu, report_kb, step_kb
+from ..ui import BTN_JOURNAL, BTN_MINE, BTN_SKIP, NOT_MENU, format_report, journal_kb, main_menu, report_kb, step_kb
 from .report import decode_file
 
 router = Router(name="journal")
@@ -134,7 +134,7 @@ async def change_status(cb: CallbackQuery, session: AsyncSession, user: User, bo
     await cb.answer(STATUS_TITLES[status])
 
 
-@router.message(Resolve.comment, F.text)
+@router.message(Resolve.comment, F.text, NOT_MENU)
 async def resolve_comment(message: Message, state: FSMContext, session: AsyncSession, user: User, bot: Bot):
     d = await state.get_data()
     await state.clear()
@@ -157,7 +157,7 @@ async def comment_start(cb: CallbackQuery, state: FSMContext):
     await cb.answer()
 
 
-@router.message(Comment.text, F.text)
+@router.message(Comment.text, F.text, NOT_MENU)
 async def comment_save(message: Message, state: FSMContext, session: AsyncSession, user: User, bot: Bot):
     d = await state.get_data()
     await state.clear()

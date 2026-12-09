@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .ai import Analyzer
 from .config import Settings
-from .handlers import admin, common, journal, report, stats
+from .handlers import admin, common, journal, knowledge, report, stats
 from .middlewares import DbAuthMiddleware
 
 
@@ -13,5 +13,5 @@ def build_dispatcher(settings: Settings, analyzer: Analyzer, sessionmaker: async
     dp.message.outer_middleware(auth)
     dp.callback_query.outer_middleware(auth)
     # common першим: /cancel і «Скасувати» мають спрацьовувати з будь-якого кроку
-    dp.include_routers(common.router, report.router, journal.router, admin.router, stats.router)
+    dp.include_routers(common.router, report.router, journal.router, admin.router, stats.router, knowledge.router)
     return dp

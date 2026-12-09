@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from html import escape
 
+from aiogram import F
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
@@ -15,19 +16,29 @@ BTN_JOURNAL = "📋 Журнал"
 BTN_MINE = "🗂 Мої звіти"
 BTN_STATS = "📊 Аналітика"
 BTN_USERS = "👥 Користувачі"
+BTN_ASK = "❓ Запитати"
+BTN_KB = "📚 База знань"
 BTN_CANCEL = "✖️ Скасувати"
 BTN_SKIP = "⏭ Пропустити"
 BTN_DONE_PHOTOS = "✅ Фото готові"
 
 MAX_MSG = 4000
 
+# Кнопки головного меню: натискання завжди перериває поточну дію
+MENU_TEXTS = {BTN_NEW, BTN_ASK, BTN_JOURNAL, BTN_MINE, BTN_STATS, BTN_USERS, BTN_KB}
+NOT_MENU = ~F.text.in_(MENU_TEXTS)
+
 
 def main_menu(user: User) -> ReplyKeyboardMarkup:
-    rows = [[KeyboardButton(text=BTN_NEW)], [KeyboardButton(text=BTN_JOURNAL), KeyboardButton(text=BTN_MINE)]]
+    rows = [
+        [KeyboardButton(text=BTN_NEW), KeyboardButton(text=BTN_ASK)],
+        [KeyboardButton(text=BTN_JOURNAL), KeyboardButton(text=BTN_MINE)],
+    ]
     if user.can_manage:
         rows.append([KeyboardButton(text=BTN_STATS)])
     if user.role == Role.admin:
         rows[-1].append(KeyboardButton(text=BTN_USERS))
+        rows.append([KeyboardButton(text=BTN_KB)])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
 
@@ -132,6 +143,8 @@ def format_analysis(a: DefectAnalysis) -> str:
         parts.append("<b>Ймовірні причини:</b>\n" + bullets(a.probable_causes))
     if a.recommendations:
         parts.append("<b>Як виправити:</b>\n" + bullets(a.recommendations))
+    if a.responsible:
+        parts.append(f"<b>Відповідальний / кого повідомити:</b> {escape(a.responsible)}")
     if a.missing_info:
         parts.append(f"<i>Для точнішого висновку: {escape(a.missing_info)}</i>")
     return "\n\n".join(parts)

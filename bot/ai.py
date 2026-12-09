@@ -21,6 +21,10 @@ DEFECT_SYSTEM = """Ти — досвідчений інженер з контр�
 - найімовірніші причини;
 - наскільки це серйозно;
 - конкретні кроки, як виправити дефект і як запобігти повторенню.
+Якщо надано базу знань компанії (орг. структура, посадові інструкції, процеси),
+спирайся на неї: рекомендуй дії згідно з інструкціями компанії, посилайся на назву документа
+і вкажи, хто за орг. структурою відповідальний або кого треба повідомити.
+Не вигадуй посад і процедур, яких немає в базі знань.
 Будь конкретним і практичним, без води. Якщо по фото неможливо зробити висновок —
 чесно скажи, чого не вистачає (інший ракурс, ближче, вимір тощо).
 Відповідай українською мовою."""
@@ -33,12 +37,17 @@ DEFECT_SCHEMA = {
         "severity": {"type": "string", "enum": ["low", "medium", "high", "critical"]},
         "probable_causes": {"type": "array", "items": {"type": "string"}},
         "recommendations": {"type": "array", "items": {"type": "string"}},
+        "responsible": {
+            "type": "string",
+            "description": "Хто відповідальний / кого повідомити за орг. структурою з бази знань; порожньо, якщо невідомо",
+        },
         "missing_info": {
             "type": "string",
             "description": "Чого не вистачає для точнішого висновку; порожній рядок, якщо всього достатньо",
         },
     },
-    "required": ["summary", "defect_type", "severity", "probable_causes", "recommendations", "missing_info"],
+    "required": ["summary", "defect_type", "severity", "probable_causes", "recommendations", "responsible",
+                 "missing_info"],
     "additionalProperties": False,
 }
 
@@ -51,6 +60,14 @@ JOURNAL_SYSTEM = """Ти — аналітик з якості на виробн�
 Пиши звичайним текстом без Markdown-розмітки (без **, #, таблиць), списки — через «•» або цифри.
 Не вигадуй даних, яких немає в журналі."""
 
+ASK_SYSTEM = """Ти — помічник працівників компанії. Відповідай на питання про орг. структуру,
+посадові інструкції та робочі процеси, спираючись ЛИШЕ на базу знань компанії, надану вище.
+Наприкінці відповіді вкажи джерело: «Джерело: <назва документа>».
+Якщо в базі знань відповіді немає — так і скажи і порадь, до кого звернутися (якщо це видно з орг. структури).
+Не вигадуй правил, посад і контактів.
+Відповідай українською, стисло й по суті. Пиши звичайним текстом без Markdown-розмітки
+(без **, #, таблиць), списки — через «•» або цифри."""
+
 
 @dataclass
 class DefectAnalysis:
@@ -59,6 +76,7 @@ class DefectAnalysis:
     severity: str = ""
     probable_causes: list[str] = field(default_factory=list)
     recommendations: list[str] = field(default_factory=list)
+    responsible: str = ""
     missing_info: str = ""
 
 
@@ -76,6 +94,20 @@ class Analyzer:
         except anthropic.AnthropicError:
             log.warning("Claude API не налаштовано — AI-аналіз вимкнено")
             self.client = None
+
+    @staticmethod
+    def _system(instructions: str, kb: str = "") -> list[dict]:
+        """База знань іде першою і позначена для кешування: однаковий префікс
+        для всіх запитів, тож повторні звернення оплачуються значно дешевше."""
+        blocks: list[dict] = []
+        if kb:
+            blocks.append({
+                "type": "text",
+                "text": "База знань компанії:\n\n" + kb,
+                "cache_control": {"type": "ephemeral"},
+            })
+        blocks.append({"type": "text", "text": instructions})
+        return blocks
 
     async def _create(self, **kwargs):
         if self.client is None:
@@ -107,7 +139,7 @@ class Analyzer:
         return text
 
     async def analyze_defect(
-        self, images: list[tuple[bytes, str]], part_name: str = "", note: str = ""
+        self, images: list[tuple[bytes, str]], part_name: str = "", note: str = "", kb: str = ""
     ) -> DefectAnalysis:
         content: list[dict] = []
         for data, media_type in images[:5]:
@@ -129,7 +161,7 @@ class Analyzer:
         content.append({"type": "text", "text": prompt})
 
         text = await self._create(
-            system=DEFECT_SYSTEM,
+            system=self._system(DEFECT_SYSTEM, kb),
             messages=[{"role": "user", "content": content}],
             output_config={
                 "effort": "medium",
@@ -142,9 +174,19 @@ class Analyzer:
     async def analyze_journal(self, reports: list[Report]) -> str:
         lines = [journal_line(r) for r in reports]
         return await self._create(
-            system=JOURNAL_SYSTEM,
+            system=self._system(JOURNAL_SYSTEM),
             messages=[{"role": "user", "content": "Журнал звітів:\n\n" + "\n\n".join(lines)}],
             output_config={"effort": "medium"},
+        )
+
+
+    async def ask(self, question: str, kb: str, history: list[dict] | None = None) -> str:
+        """Питання до бази знань. history — попередні репліки [{role, content}]."""
+        messages = list(history or []) + [{"role": "user", "content": question}]
+        return await self._create(
+            system=self._system(ASK_SYSTEM, kb),
+            messages=messages,
+            output_config={"effort": "low"},
         )
 
 

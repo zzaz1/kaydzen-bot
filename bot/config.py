@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     claude_model: str = "claude-opus-5-5"
     database_url: str = "sqlite+aiosqlite:///data/bot.db"
     overdue_days: int = 3
+    # Чи враховувати базу знань при аналізі фото браку
+    kb_in_defect: bool = True
 
     @field_validator("admin_ids", mode="before")
     @classmethod

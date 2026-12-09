@@ -50,8 +50,13 @@ class FakeSession(BaseSession):
 
 
 class FakeAnalyzer:
-    async def analyze_defect(self, images, part_name="", note=""):
+    def __init__(self):
+        self.kb_seen: list[str] = []
+        self.questions: list[tuple[str, list]] = []
+
+    async def analyze_defect(self, images, part_name="", note="", kb=""):
         assert images and part_name == "Вал 20 мм"
+        self.kb_seen.append(kb)
         return DefectAnalysis(summary="Тріщина біля шпонкового пазу", defect_type="Тріщина",
                               severity="high", probable_causes=["перегрів"],
                               recommendations=["перевірити режим термообробки"])
@@ -59,20 +64,30 @@ class FakeAnalyzer:
     async def analyze_journal(self, reports):
         return "Все добре"
 
+    async def ask(self, question, kb, history=None):
+        self.kb_seen.append(kb)
+        self.questions.append((question, list(history or [])))
+        return "Відповідає начальник цеху. Джерело: Орг структура"
+
 
 @pytest.fixture
 async def env(monkeypatch):
     sm = await init_db(make_engine("sqlite+aiosqlite:///:memory:"))
     settings = Settings(bot_token="123:TEST", admin_ids=[ADMIN])
-    dp = build_dispatcher(settings, FakeAnalyzer(), sm)
+    analyzer = FakeAnalyzer()
+    dp = build_dispatcher(settings, analyzer, sm)
     session = FakeSession()
     bot = Bot("123:TEST", session=session)
+    bot.analyzer = analyzer  # для перевірок у тестах
 
     async def fake_download(bot, photos):
         return [(b"img", "image/jpeg") for _ in photos]
 
     monkeypatch.setattr(report_handlers, "_download_images", fake_download)
-    return dp, bot, session, sm
+    yield dp, bot, session, sm
+    # роутери — глобальні об'єкти модулів; від'єднуємо, щоб наступний тест зібрав новий диспетчер
+    for r in dp.sub_routers:
+        r._parent_router = None
 
 
 _uid = 0
@@ -163,3 +178,73 @@ async def test_full_flow(env):
     # Працівник не бачить аналітику
     await feed(_msg(WORKER, BTN_STATS))
     assert "керівникам" in tg.sent(WORKER)[-1].text
+
+
+def _doc_msg(tg_id, filename, file_id):
+    global _uid
+    _uid += 1
+    from aiogram.types import Document
+    return Update(update_id=_uid, message=Message(
+        message_id=_uid, date=datetime.now(), chat=Chat(id=tg_id, type="private"), from_user=_user(tg_id),
+        document=Document(file_id=file_id, file_unique_id=file_id, file_name=filename, file_size=1000)))
+
+
+async def test_knowledge_base(env):
+    import io
+
+    import docx
+
+    from bot.ui import BTN_ASK, BTN_JOURNAL, BTN_KB
+
+    dp, bot, tg, sm = env
+    feed = lambda u: dp.feed_update(bot, u)  # noqa: E731
+    d = docx.Document()
+    d.add_paragraph("Начальник цеху: Коваль Петро. Відповідає за якість на дільниці токарної обробки.")
+    buf = io.BytesIO()
+    d.save(buf)
+    files = {"f1": buf.getvalue()}
+
+    async def fake_download(file_id, *a, **kw):
+        return io.BytesIO(files[file_id])
+
+    bot.download = fake_download
+
+    # Порожня база: питання не приймаються
+    await feed(_msg(ADMIN, "/start"))
+    await feed(_msg(ADMIN, BTN_ASK))
+    assert "порожня" in tg.sent(ADMIN)[-1].text
+
+    # Адмін додає документ
+    await feed(_msg(ADMIN, BTN_KB))
+    await feed(_cb(ADMIN, "kb:add"))
+    await feed(_doc_msg(ADMIN, "Орг_структура.docx", "f1"))
+    assert "«Орг структура» додано" in tg.sent(ADMIN)[-1].text
+    # Текстом
+    await feed(_msg(ADMIN, "Регламент браку\nПро брак повідомляти майстра зміни протягом години."))
+    assert "«Регламент браку» додано" in tg.sent(ADMIN)[-1].text
+
+    # Кнопка меню перериває завантаження
+    await feed(_msg(ADMIN, BTN_JOURNAL))
+    assert "Журнал" in tg.sent(ADMIN)[-1].text
+
+    # Питання з уточненням
+    await feed(_msg(ADMIN, BTN_ASK))
+    await feed(_msg(ADMIN, "Хто відповідає за якість?"))
+    assert "начальник цеху" in tg.sent(ADMIN)[-1].text
+    await feed(_msg(ADMIN, "А як з ним зв'язатися?"))
+    an = bot.analyzer
+    assert "Коваль Петро" in an.kb_seen[-1] and "майстра зміни" in an.kb_seen[-1]
+    assert an.questions[-1][1][0]["content"] == "Хто відповідає за якість?"  # історія передається
+
+    # База знань потрапляє в аналіз браку
+    await feed(_msg(ADMIN, BTN_NEW))
+    await feed(_msg(ADMIN, photo=True))
+    await feed(_msg(ADMIN, BTN_DONE_PHOTOS))
+    await feed(_msg(ADMIN, "Вал 20 мм"))
+    assert "Коваль Петро" in an.kb_seen[-1]
+
+    # Видалення
+    await feed(_cb(ADMIN, "kbdel:1:yes"))
+    async with sm() as s:
+        from bot import kb as kb_store
+        assert [x.title for x in await kb_store.list_docs(s)] == ["Регламент браку"]

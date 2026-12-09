@@ -1,12 +1,13 @@
 from aiogram import F, Router
-from aiogram.filters import Command, CommandObject, CommandStart
+from aiogram.dispatcher.event.bases import SkipHandler
+from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import repo
 from ..db import ROLE_TITLES, User
-from ..ui import BTN_CANCEL, main_menu
+from ..ui import BTN_CANCEL, MENU_TEXTS, main_menu
 
 router = Router(name="common")
 
@@ -15,10 +16,13 @@ HELP = """<b>Як користуватися ботом</b>
 ➕ <b>Повідомити про брак</b> — надішліть фото, бот проаналізує, що на ньому, і підкаже, як виправити.
 Потім опишіть, що трапилось, і запропонуйте рішення. Звіт потрапить у спільний журнал, керівники отримають сповіщення.
 
+❓ <b>Запитати</b> — питання про орг. структуру, посадові інструкції, процеси (відповідь з бази знань).
+
 📋 <b>Журнал</b> — усі звіти з фільтрами (активні, відкриті, в роботі, виконані).
 🗂 <b>Мої звіти</b> — лише ваші звіти.
 📊 <b>Аналітика</b> (керівники) — статистика, прострочені звіти, AI-аналіз журналу, експорт у CSV.
 👥 <b>Користувачі</b> (адміністратор) — запрошення, ролі, блокування.
+📚 <b>База знань</b> (адміністратор) — завантаження документів: PDF, DOCX, TXT.
 
 /cancel — скасувати поточну дію
 /myid — ваш Telegram ID"""
@@ -69,6 +73,16 @@ async def cancel(message: Message, state: FSMContext, user: User):
     drop_pending(message.from_user.id)
     await state.clear()
     await message.answer("Скасовано.", reply_markup=main_menu(user))
+
+
+@router.message(F.text.in_(MENU_TEXTS), ~StateFilter(None))
+async def menu_interrupts(message: Message, state: FSMContext):
+    """Кнопка меню посеред іншої дії: скидаємо дію і передаємо далі відповідному обробнику."""
+    from .report import drop_pending
+
+    drop_pending(message.from_user.id)
+    await state.clear()
+    raise SkipHandler
 
 
 @router.callback_query(F.data == "noop")
